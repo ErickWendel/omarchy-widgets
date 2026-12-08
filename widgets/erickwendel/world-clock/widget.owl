@@ -2,7 +2,7 @@ widget "world clock" {
   size: 6x3
   minSize: 4x2
 
-  meta { owl: 18; description: "Analog clocks for where you are and the cities you pick, with the weather now and a week's forecast"; version: "1.0.1"; license: "MIT"; category: "time" }
+  meta { owl: 18; description: "Analog clocks for where you are and the cities you pick, with the weather now and a week's forecast"; version: "1.1"; license: "MIT"; category: "time" }
 
   // The cities shown, kept across restarts. Tap the tile to add, remove or reorder them.
   state cities = [
@@ -15,6 +15,8 @@ widget "world clock" {
   state sel = null
   // Whether the first clock is where the phone is, named after the city there.
   state showHere = true persist
+  // Where the weather comes from: "open-meteo" or "wttr" (wttr.in). Both are free and need no key.
+  state feed = "open-meteo" persist
 
   source now = clock every 1s
   let today = num(fmtTime(now, "yyyyMMdd"))
@@ -65,14 +67,28 @@ widget "world clock" {
         align: center
         gap: 4
         if cur != null {
-          Text { text: weatherIcon(wmo[str(cur.weather_code)] ?? 116, cur.is_day == 0); font: icon; color: accent }
-          Text { text: "${round(cur.temperature_2m)}°C"; style: body; color: accent; maxLines: 1 }
+          Text { text: weatherIcon(cur.code, cur.night); font: icon; color: accent }
+          Text { text: "${round(cur.temp)}°C"; style: body; color: accent; maxLines: 1 }
         } else {
           Text { text: " "; style: body }
         }
       }
       Text { text: dd == 0 ? "Today" : dd > 0 ? "Tomorrow" : "Yesterday"; style: muted; align: center; maxLines: 1 }
       Text { text: "${d < 0 ? "-" : "+"}${floor(abs(d) / 60)}${mins == 0 ? "" : ":" + pad(mins, 2, "0")} hrs"; style: muted; align: center; maxLines: 1 }
+    }
+  }
+
+  // A weather source to pick in the editor, lit when it's the one in use.
+  component Source(id, label) {
+    Text {
+      text: label
+      style: small
+      maxLines: 1
+      padding: [10, 5]
+      border: 1
+      borderColor: feed == id ? accent : alpha(muted, 0.3)
+      color: feed == id ? accent : muted
+      onTap: feed = id
     }
   }
 
@@ -150,18 +166,55 @@ widget "world clock" {
   // The clocks on the tile: where you are first (in the phone's own zone), then your cities.
   let all = (showHere ? [here.available ? {name: hereName, zone: null, here: true, lat: here.lat, lon: here.lon} : {name: "My location", zone: null, here: true, none: true}] : []) + cities
   let placed = all.map(c => c.lat != null ? c : (find(catalog, x => x.name == c.name) ?? find(catalog, x => x.zone == c.zone && x.lat != null) ?? {lat: 0, lon: 0, none: true}))
-  // Current temperatures from Open-Meteo (no key), all cities in one request.
-  source wx = http(len(all) == 0 ? null : "https://api.open-meteo.com/v1/forecast?latitude=${enc(join(placed.map(p => p.lat), ","))}&longitude=${enc(join(placed.map(p => p.lon), ","))}&current=temperature_2m,weather_code,is_day") every 15m json
+  let om = feed != "wttr"
+  // Night by each city's own clock, for wttr.in, which doesn't say.
+  let nights = all.map(c => num(fmtTime(now, "H", c.zone)) < 6 || num(fmtTime(now, "H", c.zone)) >= 18)
+  let keys = placed.map(p => p.none ? "" : "${fixed(p.lat, 2)},${fixed(p.lon, 2)}")
+
+  // Open-Meteo: current temperatures for all cities in one request.
+  source wx = http(!om || len(all) == 0 ? null : "https://api.open-meteo.com/v1/forecast?latitude=${enc(join(placed.map(p => p.lat), ","))}&longitude=${enc(join(placed.map(p => p.lon), ","))}&current=temperature_2m,weather_code,is_day") every 15m json
   // One city gives one object, several a list.
-  let temps = wx[0] != null ? wx : [wx]
+  let omTemps = wx[0] != null ? wx : [wx]
+
+  // wttr.in answers for one place at a time: fetch the cities one after another, then again in 15 minutes.
+  state wi = 0
+  state wt = {}
+  let wspot = wi < len(placed) ? placed[wi] : null
+  source wtr = http(om || wspot == null || wspot.none ? null : "https://wttr.in/${fixed(wspot.lat, 2)},${fixed(wspot.lon, 2)}?format=j1") every 15m timeout 15s json
+  state wTick = 0
+  on wtr first { if wspot != null && value.current_condition != null { wt = set(wt, keys[wi], value.current_condition[0]) }; wi = wi + 1; wTick = 0 }
+  // A place with no coordinates, or one wttr.in doesn't answer within 20 to 40 s, is skipped so the others still come.
+  every 20s { if !om && wspot != null { if wspot.none || wTick >= 1 { wi = wi + 1; wTick = 0 } else { wTick = wTick + 1 } } }
+  every 15m { wi = 0 }
+  on feed { wi = 0 }
+  // Again from the first when the places change, such as when the phone's location arrives.
+  on join(keys, ";") { wi = 0 }
+
+  // Each clock's weather now, the same from either source: {temp, code, night}, code as weatherIcon takes it.
+  let temps = range(len(all)).map(i => placed[i].none ? null
+    : om ? (omTemps[i].current == null ? null : {temp: omTemps[i].current.temperature_2m, code: wmo[str(omTemps[i].current.weather_code)] ?? 116, night: omTemps[i].current.is_day == 0})
+    : (wt[keys[i]] == null ? null : {temp: num(wt[keys[i]].temp_C), code: num(wt[keys[i]].weatherCode), night: nights[i]}))
 
   // The week for the city tapped, fetched only while its page shows.
   let city = sel == null ? null : placed[sel]
-  source week = http(city == null || city.none ? null : "https://api.open-meteo.com/v1/forecast?latitude=${enc(city.lat)}&longitude=${enc(city.lon)}&current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7") every 30m json
-  let days = week.daily == null ? [] : range(len(week.daily.time)).map(k => {
-    date: week.daily.time[k], code: week.daily.weather_code[k], hi: week.daily.temperature_2m_max[k],
-    lo: week.daily.temperature_2m_min[k], rain: week.daily.precipitation_probability_max[k]
-  })
+  source week = http(!om || city == null || city.none ? null : "https://api.open-meteo.com/v1/forecast?latitude=${enc(city.lat)}&longitude=${enc(city.lon)}&current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7") every 30m json
+  // wttr.in has three days, not seven.
+  source wweek = http(om || city == null || city.none ? null : "https://wttr.in/${fixed(city.lat, 2)},${fixed(city.lon, 2)}?format=j1") every 30m timeout 15s json
+  let wcur = wweek.current_condition[0]
+  let cur = om
+    ? (week.current == null ? null : {temp: week.current.temperature_2m, feels: week.current.apparent_temperature, hum: week.current.relative_humidity_2m,
+        wind: week.current.wind_speed_10m, code: wmo[str(week.current.weather_code)] ?? 116, night: week.current.is_day == 0})
+    : (wcur == null ? null : {temp: num(wcur.temp_C), feels: num(wcur.FeelsLikeC), hum: num(wcur.humidity), wind: num(wcur.windspeedKmph),
+        code: num(wcur.weatherCode), night: nights[sel]})
+  let days = om
+    ? (week.daily == null ? [] : range(len(week.daily.time)).map(k => {
+        date: week.daily.time[k], code: wmo[str(week.daily.weather_code[k])] ?? 116, hi: week.daily.temperature_2m_max[k],
+        lo: week.daily.temperature_2m_min[k], rain: week.daily.precipitation_probability_max[k]
+      }))
+    : (wweek.weather == null ? [] : wweek.weather.map(w => {
+        date: w.date, code: num(w.hourly[4].weatherCode), hi: num(w.maxtempC), lo: num(w.mintempC),
+        rain: w.hourly.map(h => num(h.chanceofrain)).sort()[-1]
+      }))
   let weekLo = len(days) == 0 ? 0 : days.map(x => x.lo).sort()[0]
   let weekHi = len(days) == 0 ? 1 : days.map(x => x.hi).sort()[-1]
 
@@ -180,7 +233,7 @@ widget "world clock" {
         fill: true
         gap: 6
         for c, i in all key "${i}-${c.zone}-${c.name}" {
-          Box { weight: 1; fill: height; onTap: { if c.here && !here.granted { location("request") } else { sel = i; screen() } }; Dial { zone: c.zone; name: c.name; cur: placed[i].none ? null : temps[i].current; fill: true } }
+          Box { weight: 1; fill: height; onTap: { if c.here && !here.granted { location("request") } else { sel = i; screen() } }; Dial { zone: c.zone; name: c.name; cur: temps[i]; fill: true } }
         }
       }
     }
@@ -190,7 +243,6 @@ widget "world clock" {
     title: sel == null ? "world clock" : all[sel].name
     if sel != null {
       let c = all[sel]
-      let cur = week.current
       Column {
         gap: 10
         scroll: true
@@ -206,22 +258,22 @@ widget "world clock" {
             Row {
               align: center
               gap: 16
-              Text { text: weatherIcon(wmo[str(cur.weather_code)] ?? 116, cur.is_day == 0); font: icon; fontSize: 56; color: accent }
+              Text { text: weatherIcon(cur.code, cur.night); font: icon; fontSize: 56; color: accent }
               Column {
                 gap: 0
-                Text { text: "${round(cur.temperature_2m)}°C"; style: huge; color: accent }
-                Text { text: "feels ${round(cur.apparent_temperature)}° · ${cur.relative_humidity_2m}% · ${round(cur.wind_speed_10m)} km/h"; style: muted }
+                Text { text: "${round(cur.temp)}°C"; style: huge; color: accent }
+                Text { text: "feels ${round(cur.feels)}° · ${cur.hum}% · ${round(cur.wind)} km/h"; style: muted }
               }
             }
           }
           Spacer { size: 8 }
-          Text { text: "this week"; style: label }
+          Text { text: om ? "this week" : "next days"; style: label }
           for x, k in days key x.date {
             Row {
               align: center
               gap: 10
               Text { text: k == 0 ? "Today" : fmtTime(parseTime(x.date, "yyyy-MM-dd", c.zone), "EEE", c.zone); style: body; width: 60 }
-              Text { text: weatherIcon(wmo[str(x.code)] ?? 116, false); font: icon; color: accent; width: 28 }
+              Text { text: weatherIcon(x.code, false); font: icon; color: accent; width: 28 }
               Text { text: x.rain > 20 ? "${x.rain}%" : ""; style: small; color: blue; width: 40 }
               Text { text: "${round(x.lo)}°"; style: muted; width: 40; align: end }
               // The day's range on the week's scale.
@@ -259,6 +311,13 @@ widget "world clock" {
           Button { text: "allow"; onTap: location("request") }
         }
         Button { text: showHere ? "on" : "off"; color: showHere ? accent : muted; onTap: showHere = !showHere }
+      }
+      Row {
+        align: center
+        gap: 8
+        Text { text: "weather from"; style: body; weight: 1 }
+        Source { id: "open-meteo"; label: "open-meteo" }
+        Source { id: "wttr"; label: "wttr.in" }
       }
       Spacer { size: 8 }
       Text { text: "your cities"; style: label }
