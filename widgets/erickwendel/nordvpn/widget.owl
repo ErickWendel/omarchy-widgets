@@ -20,6 +20,29 @@ widget "nordvpn" {
 
   let accent2 = on ? "#4ade80" : "#f87171"   // fixed colors: some themes (hackerman) make red green
   let place = ipi == null ? "checking…" : join([ipi.city, ipi.country].filter(x => x), ", ")
+  // where the tunnel comes out, as a flag inside the status dot (only while protected)
+  let flag = on ? lower(ipi.country_code ?? "") : ""
+
+  // the status dot: green or red, and the exit country's flag in it when there is one
+  component Dot(d, tint, code) {
+    Box {
+      width: code == "" ? d : d * 2
+      height: code == "" ? d : d * 2
+      radius: code == "" ? d / 2 : d
+      background: tint
+      align: center
+      if code != "" {
+        Box {
+          width: d * 2 - 4
+          height: d * 2 - 4
+          radius: d - 2
+          clip: true
+          Image { src: "https://flagcdn.com/${enc(code)}.svg"; fit: cover; size: d * 2 - 4; label: upper(code) }
+        }
+      }
+    }
+  }
+
   // the layout follows the tile's size:
   //   compact (2-3 columns): icons and flags only
   //   short (4+ columns, 2 rows): one status row and a row of buttons
@@ -37,7 +60,7 @@ widget "nordvpn" {
         onTap: androidApp(nord[0].key)
         Image { src: "app:com.nordvpn.android"; size: 26 }
         Spacer { weight: 1 }
-        Box { width: 12; height: 12; radius: 6; background: accent2 }
+        Dot { d: 12; tint: accent2; code: flag }
       }
 
       // power button: connect when off, open the app (to disconnect) when on
@@ -86,7 +109,7 @@ widget "nordvpn" {
             Text { text: on ? "Protected" : "Not protected"; bold: true; color: accent2; maxLines: 1 }
             Text { text: narrow ? (ipi.country ?? "…") : "${place}  ·  ${ipi.ip ?? "…"}"; style: muted; maxLines: 1 }
           }
-          Box { width: 12; height: 12; radius: 6; background: accent2 }
+          Dot { d: 12; tint: accent2; code: flag }
         }
 
         Row {
@@ -139,7 +162,7 @@ widget "nordvpn" {
               Text { text: "${place}  ·  ${ipi.ip ?? "…"}"; style: muted; maxLines: 1 }
             }
           }
-          Box { width: 14; height: 14; radius: 7; background: accent2 }
+          Dot { d: 14; tint: accent2; code: flag }
         }
 
         Box {
