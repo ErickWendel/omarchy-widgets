@@ -44,12 +44,14 @@ widget "nordvpn" {
   }
 
   // the layout follows the tile's size:
-  //   compact (2-3 columns): icons and flags only
+  //   compact (2 columns, or 3 columns by 2 rows): icons and flags only
   //   short (4+ columns, 2 rows): one status row and a row of buttons
   //   otherwise the full tile; narrow (4 columns) shortens words and drops country names
-  let compact = (tileWidth ?? 999) < 220
+  //   tight (3 columns): a smaller icon and dot, and the city alone (the flag shows the country)
+  let compact = (tileWidth ?? 999) < 160 || ((tileWidth ?? 999) < 220 && (tileHeight ?? 999) < 160)
   let short = (tileHeight ?? 999) < 160
   let narrow = (tileWidth ?? 999) < 340
+  let tight = (tileWidth ?? 999) < 220
 
   if compact {
     Column {
@@ -149,20 +151,20 @@ widget "nordvpn" {
 
         Row {
           align: center
-          gap: 12
-          Image { src: "app:com.nordvpn.android"; size: 40 }
+          gap: tight ? 8 : 12
+          Image { src: "app:com.nordvpn.android"; size: tight ? 28 : 40 }
           Column {
             weight: 1
             gap: 2
             Text { text: on ? "Protected" : "Not protected"; style: narrow ? "body" : "title"; bold: narrow; color: accent2; maxLines: 1 }
             if narrow {
-              Text { text: place; style: small; color: muted; maxLines: 1 }
+              Text { text: tight ? (ipi.city ?? place) : place; style: small; color: muted; maxLines: 1 }
               Text { text: ipi.ip ?? "…"; style: small; color: muted; maxLines: 1 }
             } else {
               Text { text: "${place}  ·  ${ipi.ip ?? "…"}"; style: muted; maxLines: 1 }
             }
           }
-          Dot { d: 14; tint: accent2; code: flag }
+          Dot { d: tight ? 10 : 14; tint: accent2; code: flag }
         }
 
         Box {
