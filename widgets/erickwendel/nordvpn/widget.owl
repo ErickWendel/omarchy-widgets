@@ -44,11 +44,11 @@ widget "nordvpn" {
   }
 
   // the layout follows the tile's size:
-  //   compact (2 columns, or 3 columns by 2 rows): icons and flags only
-  //   short (4+ columns, 2 rows): one status row and a row of buttons
+  //   compact (2 columns): icons and flags only
+  //   short (3+ columns, 2 rows): one status row and a row of buttons
   //   otherwise the full tile; narrow (4 columns) shortens words and drops country names
-  //   tight (3 columns): a smaller icon and dot, and the city alone (the flag shows the country)
-  let compact = (tileWidth ?? 999) < 160 || ((tileWidth ?? 999) < 220 && (tileHeight ?? 999) < 160)
+  //   tight (3 columns): a smaller icon and dot, the city alone (the flag shows the country), two shortcuts in short
+  let compact = (tileWidth ?? 999) < 160
   let short = (tileHeight ?? 999) < 160
   let narrow = (tileWidth ?? 999) < 340
   let tight = (tileWidth ?? 999) < 220
@@ -103,15 +103,15 @@ widget "nordvpn" {
 
         Row {
           align: center
-          gap: 10
+          gap: tight ? 8 : 10
           onTap: androidApp(nord[0].key)
-          Image { src: "app:com.nordvpn.android"; size: 32 }
+          Image { src: "app:com.nordvpn.android"; size: tight ? 28 : 32 }
           Column {
             weight: 1
             Text { text: on ? "Protected" : "Not protected"; bold: true; color: accent2; maxLines: 1 }
-            Text { text: narrow ? (ipi.country ?? "…") : "${place}  ·  ${ipi.ip ?? "…"}"; style: muted; maxLines: 1 }
+            Text { text: tight ? (ipi.city ?? ipi.country ?? "…") : narrow ? (ipi.country ?? "…") : "${place}  ·  ${ipi.ip ?? "…"}"; style: muted; maxLines: 1 }
           }
-          Dot { d: 12; tint: accent2; code: flag }
+          Dot { d: tight ? 10 : 12; tint: accent2; code: flag }
         }
 
         Row {
@@ -132,7 +132,7 @@ widget "nordvpn" {
               color: on ? foreground : background
             }
           }
-          for s in drop(sc, 1) {
+          for s in drop(sc, 1).take(tight ? 2 : 99) {
             Box {
               width: 36
               height: 36
