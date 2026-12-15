@@ -231,13 +231,18 @@ widget "world clock" {
   let weekLo = len(days) == 0 ? 0 : days.map(x => x.lo).sort()[0]
   let weekHi = len(days) == 0 ? 1 : days.map(x => x.hi).sort()[-1]
 
-  let matches = q == "" ? [] : rank(catalog, q).take(8)
+  // What's typed: a city's name, then after a comma, optionally, its state, region or country ("Springfield, Illinois").
+  let qParts = split(q, ",")
+  let gq = trim(qParts[0])
+  let gwhere = len(qParts) > 1 ? lower(trim(join(drop(qParts, 1), ","))) : ""
+  let matches = gq == "" ? [] : rank(catalog, gq).filter(m => gwhere == "" || contains(lower(m.alias ?? ""), gwhere)).take(8)
   let typedZone = contains(q, "/") ? trim(q) : null
   // Any other city, looked up online while typing (Open-Meteo geocoding, no key), with its coordinates and zone.
-  let gq = trim(q)
-  source geo = http(len(gq) >= 3 && typedZone == null ? "https://geocoding-api.open-meteo.com/v1/search?name=${enc(gq)}&count=8&language=en" : null) json
+  // With a region after the comma, the 100 biggest places of that name are fetched and narrowed to it.
+  source geo = http(len(gq) >= 3 && typedZone == null ? "https://geocoding-api.open-meteo.com/v1/search?name=${enc(gq)}&count=${gwhere == "" ? 20 : 100}&language=en" : null) json
   let found = len(gq) < 3 || typedZone != null || geo.results == null ? []
-    : geo.results.filter(g => g.timezone != null && find(matches, m => m.name == g.name && m.zone == g.timezone) == null).take(6)
+    : geo.results.filter(g => g.timezone != null && find(matches, m => m.name == g.name && m.zone == g.timezone) == null
+        && (gwhere == "" || contains(lower(g.admin1 ?? ""), gwhere) || contains(lower(g.country ?? ""), gwhere) || lower(g.country_code ?? "") == gwhere)).take(20)
 
   onTap: { sel = null; screen() }
 
@@ -375,7 +380,7 @@ widget "world clock" {
 
       Spacer { size: 8 }
       Text { text: "add a city"; style: label }
-      Input { placeholder: "search a city or type Area/Zone"; text: q; onChange: q = value }
+      Input { placeholder: "a city, or city, state or country"; text: q; onChange: q = value }
 
       for m in matches key "${m.name}-${m.zone}" {
         Row {
